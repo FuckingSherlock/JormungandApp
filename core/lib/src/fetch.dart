@@ -21,7 +21,8 @@ const discoveryAgents = ['sing-box/1.14.2', 'mihomo/1.19.28', 'ClashMeta'];
 /// 4: no uTLS on QUIC protocols, hysteria2 `pinSHA256` -> insecure, hysteria2 alpn h3 is the default.
 /// 5: the sing-box-lx core: xhttp transport built, VLESS PQ encryption carried verbatim, vision
 /// flow dropped on non-raw transports — xhttp nodes come out of "Not supported" on the first update.
-const parserVersion = 5;
+/// 6: uTLS fingerprint validated (unknown name, or no guaranteed key share on Reality -> unsupported).
+const parserVersion = 6;
 
 /// The UA chip of the subscription form → the header sent.
 String userAgentFor(String chip) => switch (chip) {

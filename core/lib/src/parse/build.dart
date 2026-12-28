@@ -18,10 +18,41 @@ String? _first(Iterable<String?> xs) {
 
 bool _truthy(String? v) => v == '1' || v == 'true';
 
+/// Fingerprint names the core accepts in `tls.utls.fingerprint` (sing-box `utls_client.go`;
+/// an unknown name would kill the whole config at start, so it is rejected at parse time).
+const utlsFingerprintNames = {
+  'chrome',
+  'chrome_psk',
+  'chrome_psk_shuffle',
+  'chrome_padding_psk_shuffle',
+  'chrome_pq',
+  'chrome_pq_psk',
+  'chrome_155',
+  'firefox',
+  'edge',
+  'safari',
+  'ios',
+  'android',
+  '360',
+  'qq',
+  'random',
+  'randomized',
+};
+
+/// Why the [fp] in `tls.utls.fingerprint` cannot run, or null. On Reality the ClientHello
+/// must carry a key share (X25519 or hybrid): `edge` sends only GREASE, `random` /
+/// `randomized` are decided per run and not guaranteed (docs/subscription-parsing.md).
+String? utlsProblem(String fp, {required bool reality}) {
+  if (fp.isEmpty) return null;
+  if (!utlsFingerprintNames.contains(fp)) return 'fingerprint $fp';
+  const noKeyShare = {'edge', 'random', 'randomized'};
+  return reality && noKeyShare.contains(fp) ? 'fingerprint $fp (no key share)' : null;
+}
+
 /// sing-box `tls` block, or null when the server runs without TLS.
-Map<String, dynamic>? buildTls(Params q, {required bool defaultOn}) {
+(Map<String, dynamic>?, String?) buildTls(Params q, {required bool defaultOn}) {
   final sec = (q['security'] ?? (defaultOn ? 'tls' : 'none')).toLowerCase();
-  if (sec != 'tls' && sec != 'reality' && sec != 'xtls') return null;
+  if (sec != 'tls' && sec != 'reality' && sec != 'xtls') return (null, null);
   final tls = <String, dynamic>{'enabled': true};
   final sni = _first([q['sni'], q['peer'], q['servername']]);
   // `sni=off` (some hy2 links): send no SNI at all.
@@ -37,8 +68,9 @@ Map<String, dynamic>? buildTls(Params q, {required bool defaultOn}) {
   if (alpn != null && alpn.isNotEmpty) {
     tls['alpn'] = alpn.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
   }
+  final reality = sec == 'reality';
   var fp = q['fp'];
-  if (sec == 'reality') {
+  if (reality) {
     tls['reality'] = {
       'enabled': true,
       'public_key': q['pbk'] ?? '',
@@ -47,10 +79,12 @@ Map<String, dynamic>? buildTls(Params q, {required bool defaultOn}) {
     // sing-box needs uTLS for Reality.
     if (fp == null || fp.isEmpty || fp == 'none') fp = 'chrome';
   }
+  String? bad;
   if (fp != null && fp.isNotEmpty && fp != 'none') {
     tls['utls'] = {'enabled': true, 'fingerprint': fp};
+    bad = utlsProblem(fp, reality: reality);
   }
-  return tls;
+  return (tls, bad);
 }
 
 /// sing-box `transport` block, or the name of a transport sing-box lacks
@@ -128,10 +162,11 @@ void _addTransport(Map<String, dynamic> ob, Params q, void Function(String) unsu
 
 Node buildVless({required String name, required String host, required int port, required String uuid, required Params q}) {
   final ob = <String, dynamic>{'type': 'vless', 'server': host, 'server_port': port, 'uuid': uuid};
-  final tls = buildTls(q, defaultOn: false);
+  final (tls, fpBad) = buildTls(q, defaultOn: false);
   if (tls != null) ob['tls'] = tls;
   String? bad;
   _addTransport(ob, q, (b) => bad = b);
+  if (fpBad != null) bad = bad == null ? fpBad : '$bad; $fpBad';
   final flow = q['flow'];
   // sing-box knows only plain vision (…-udp443 is an Xray variant of the same flow), and vision
   // needs raw TCP (Xray's own constraint; sing-box-lx refuses to START a vision outbound on any
@@ -165,20 +200,22 @@ Node buildVmess({
     'security': cipher.isEmpty ? 'auto' : cipher,
     if (alterId > 0) 'alter_id': alterId,
   };
-  final tls = buildTls(q, defaultOn: false);
+  final (tls, fpBad) = buildTls(q, defaultOn: false);
   if (tls != null) ob['tls'] = tls;
   String? bad;
   _addTransport(ob, q, (b) => bad = b);
+  if (fpBad != null) bad = bad == null ? fpBad : '$bad; $fpBad';
   ob['packet_encoding'] = 'xudp';
   return Node.make(name: name, protocol: 'vmess', address: host, port: port, identity: uuid, outbound: ob, unsupported: bad);
 }
 
 Node buildTrojan({required String name, required String host, required int port, required String password, required Params q}) {
   final ob = <String, dynamic>{'type': 'trojan', 'server': host, 'server_port': port, 'password': password};
-  final tls = buildTls(q, defaultOn: true);
+  final (tls, fpBad) = buildTls(q, defaultOn: true);
   if (tls != null) ob['tls'] = tls;
   String? bad;
   _addTransport(ob, q, (b) => bad = b);
+  if (fpBad != null) bad = bad == null ? fpBad : '$bad; $fpBad';
   return Node.make(name: name, protocol: 'trojan', address: host, port: port, identity: password, outbound: ob, unsupported: bad);
 }
 
@@ -210,7 +247,7 @@ Node buildSs({
 /// `tls` of a QUIC protocol (hysteria, hysteria2, tuic). sing-box cannot run uTLS over QUIC
 /// ("unsupported usage for uTLS"), so a fingerprint a format carries (Clash gives every
 /// hysteria2 `client-fingerprint`) is dropped.
-Map<String, dynamic> _quicTls(Params q) => buildTls({...q, 'security': 'tls'}, defaultOn: true)!..remove('utls');
+Map<String, dynamic> _quicTls(Params q) => buildTls({...q, 'security': 'tls'}, defaultOn: true).$1!..remove('utls');
 
 /// [ports] = extra port ranges for port hopping, as `20000-30000` or `443`.
 Node buildHy2({
@@ -262,14 +299,15 @@ Node buildTuic({required String name, required String host, required int port, r
 }
 
 Node buildAnytls({required String name, required String host, required int port, required String password, required Params q}) {
+  final (tls, fpBad) = buildTls({...q, 'security': 'tls'}, defaultOn: true);
   final ob = <String, dynamic>{
     'type': 'anytls',
     'server': host,
     'server_port': port,
     'password': password,
-    'tls': buildTls({...q, 'security': 'tls'}, defaultOn: true),
+    'tls': tls,
   };
-  return Node.make(name: name, protocol: 'anytls', address: host, port: port, identity: password, outbound: ob);
+  return Node.make(name: name, protocol: 'anytls', address: host, port: port, identity: password, outbound: ob, unsupported: fpBad);
 }
 
 /// SOCKS (v5 by default; [version] `4` / `4a` too). sing-box has no SOCKS over TLS.
@@ -310,9 +348,9 @@ Node buildHttp({required String name, required String host, required int port, S
     if (user.isNotEmpty) 'username': user,
     if (password.isNotEmpty) 'password': password,
   };
-  final tls = buildTls(q, defaultOn: false);
+  final (tls, fpBad) = buildTls(q, defaultOn: false);
   if (tls != null) ob['tls'] = tls;
-  return Node.make(name: name, protocol: 'http', address: host, port: port, identity: '$user:$password', outbound: ob);
+  return Node.make(name: name, protocol: 'http', address: host, port: port, identity: '$user:$password', outbound: ob, unsupported: fpBad);
 }
 
 /// SSH tunnel: password and / or a private key (its text), optional pinned host keys.

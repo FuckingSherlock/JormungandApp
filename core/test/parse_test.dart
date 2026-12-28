@@ -357,4 +357,30 @@ proxies:
     expect(protoLabel('vless', {'tls': {'enabled': true, 'reality': {'enabled': true}}}), 'reality');
     expect(protoLabel('vless', {'tls': {'enabled': true}}), 'vless');
   });
+
+  group('uTLS fingerprint', () {
+    Node n(String q) => parseLink('vless://u@s.example:443?$q#F')!;
+
+    test('unknown fingerprint name is unsupported', () {
+      expect(n('security=tls&fp=hellochrome_120').unsupported, 'fingerprint hellochrome_120');
+      expect(n('security=tls&fp=chrome').unsupported, isNull);
+    });
+
+    test('reality needs a guaranteed key share; plain tls does not', () {
+      expect(n('security=reality&fp=edge').unsupported, 'fingerprint edge (no key share)');
+      expect(n('security=reality&fp=random').unsupported, 'fingerprint random (no key share)');
+      expect(n('security=reality&fp=randomized').unsupported, 'fingerprint randomized (no key share)');
+      expect(n('security=reality&fp=chrome').unsupported, isNull);
+      expect(n('security=reality').unsupported, isNull); // empty fp -> chrome
+    });
+
+    test('clash client-fingerprint and sing-box json utls are validated too', () {
+      final clash = parseSubscription(
+          'proxies:\n  - name: T\n    type: vless\n    server: s.example\n    port: 443\n    uuid: u\n    tls: true\n    client-fingerprint: hellochrome_120\n');
+      expect(clash.$2.single.unsupported, 'fingerprint hellochrome_120');
+      final sb = parseSubscription(
+          '{"outbounds":[{"type":"vless","server":"s.example","server_port":443,"uuid":"u","tls":{"enabled":true,"utls":{"enabled":true,"fingerprint":"hellochrome_120"}}}]}');
+      expect(sb.$2.single.unsupported, 'fingerprint hellochrome_120');
+    });
+  });
 }

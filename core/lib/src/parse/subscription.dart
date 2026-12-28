@@ -85,6 +85,8 @@ List<Node> parseSingboxJson(Map j) {
       'hy' => '${o['auth_str'] ?? ''}',
       _ => '${o['uuid'] ?? o['password'] ?? ''}',
     };
+    final tls = o['tls'];
+    final utls = tls is Map ? tls['utls'] : null;
     out.add(Node.make(
       name: '${o['tag'] ?? ''}',
       protocol: proto,
@@ -92,6 +94,7 @@ List<Node> parseSingboxJson(Map j) {
       port: int.tryParse('${o['server_port']}') ?? 0,
       identity: identity,
       outbound: ob,
+      unsupported: utls is Map ? utlsProblem('${utls['fingerprint'] ?? ''}', reality: tls!['reality'] is Map) : null,
     ));
   }
   return out;

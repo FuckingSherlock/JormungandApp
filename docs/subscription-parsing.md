@@ -281,11 +281,28 @@ Reality pbk/sid, flow, транспорт (type, path, Host, service_name), obfs
   недоступно: его `certificate_public_key_sha256` считается от публичного ключа, а не от
   сертификата), как и в Clash-выдаче провайдера.
 
+Валидация uTLS fingerprint (ядро sing-box-lx; parserVersion 6): fp из ссылки, из Clash
+(`client-fingerprint`) и из sing-box JSON (`tls.utls.fingerprint`) проверяется по списку имён,
+которые принимает ядро: `chrome`, `chrome_psk`, `chrome_psk_shuffle`,
+`chrome_padding_psk_shuffle`, `chrome_pq`, `chrome_pq_psk`, `chrome_155`, `firefox`,
+`safari`, `ios`, `android`, `360`, `qq`, `random`, `randomized`, пустой (Reality дописывает
+`chrome`). Неизвестное имя (Xray присылает `hellochrome_120` и т.п.) помечает ноду
+`unsupported` — тем же механизмом, что неподдерживаемый протокол: «Not supported», в план и
+конфиг нода не попадает. Без проверки одна такая нода роняет старт всего конфига sing-box
+(`initialize outbound: unknown uTLS fingerprint` — ядро инициализирует все outbound'ы сразу,
+ленивой инициализации нет). Для Reality годится только fp, чей hello гарантированно несёт
+key share (X25519 или гибрид): `edge` (шар только GREASE) и `random`/`randomized` (спек
+собирается случайно, шар не гарантирован) на Reality → тоже `unsupported` (`nil ecdheKey` —
+hello строится до отсылки в сеть, ошибка чисто клиентская; в цепочке она приписывается
+выходу, хотя строится hello входа). На обычном TLS весь список имён работает.
+
 ETag / Last-Modified хранятся в стратегии вместе с `parser` — версией парсера
 (`parserVersion`); после изменения разбора условные заголовки не шлются, первое обновление
 читает подписку целиком (иначе 304 оставил бы ноды в старом виде). Версия 5 — ядро
 sing-box-lx: xhttp-транспорт строится, VLESS PQ encryption пробрасывается, vision на не-raw
 транспортах отбрасывается (ноды xhttp выходят из «Not supported» при первом обновлении).
+Версия 6 — валидация uTLS fingerprint (см. выше): неизвестное имя или имя без
+гарантированного key share на Reality помечает ноду `unsupported`.
 
 Имя ноды (`tag`) — **не** часть ключа, разные UA могут называть одну ноду по-разному.
 Слова-протоколы из имени убираются (`stripProtocol`: vless, vmess, trojan, ss/ssr/shadowsocks,
